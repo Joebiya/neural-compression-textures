@@ -162,3 +162,7 @@ cython_debug/
 outputs/
 saves/
 test_images/
+.codebuddy/
+ambientCG_Textures/
+runs/
+dataset/
