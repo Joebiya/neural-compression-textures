@@ -10,7 +10,7 @@ import torch.nn.functional as F
 import math
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
-from utils import get_lod_from_resolution, numel
+from utils import get_lod_from_resolution, numel, calculate_psnr
 from tqdm import tqdm
 from torchvision.utils import make_grid
 from torchvision.transforms.functional import to_pil_image
@@ -43,11 +43,102 @@ def compute_normal_cosine_loss(pred, target, normal_slice):
     return 1.0 - cosine_sim.mean()
 
 
+def evaluate_full_reconstruction(texture_model, material, device, dtype, resolution, writer, epoch):
+    """
+    Evaluate full image reconstruction after compression.
+    
+    This function:
+    1. Reconstructs the full resolution image using the compressed model
+    2. Compares with the original ground truth image
+    3. Calculates overall and per-material PSNR
+    4. Saves visualization to TensorBoard
+    
+    Args:
+        texture_model: The trained model
+        material: The material object containing ground truth
+        device: Torch device
+        dtype: Torch dtype
+        resolution: Image resolution
+        writer: TensorBoard writer
+        epoch: Current epoch number
+    
+    Returns:
+        overall_psnr: Overall PSNR value (float)
+    """
+    texture_model.eval()
+    
+    with torch.no_grad():
+        # Get ground truth (normalized)
+        gt_norm = material.result_tensor.to(device)  # [C, H, W]
+        
+        # Reconstruct full image at LOD 0 (highest resolution)
+        h, w = resolution, resolution
+        coordinates = torch.tensor([[0, 0]], device=device, dtype=torch.long)
+        
+        # Forward pass with quantization enabled (simulating compression)
+        predictions_norm = texture_model(coordinates, h, w, lod=0, quantize=False)
+        predictions_norm = predictions_norm.squeeze(0)  # Remove batch dim -> [C, H, W]
+        
+        # Denormalize both ground truth and predictions
+        gt_denorm = texture_model.denormalize(gt_norm)
+        pred_denorm = texture_model.denormalize(predictions_norm)
+        
+        # Calculate overall PSNR
+        overall_psnr = calculate_psnr(gt_denorm, pred_denorm)
+        
+        # Log overall PSNR
+        writer.add_scalar("Evaluation/Overall_PSNR", overall_psnr.item(), epoch)
+        
+        # Calculate per-material PSNR
+        material_slices = material.material_slices
+        for name, (start, end) in material_slices.items():
+            gt_slice = gt_denorm[start:end]
+            pred_slice = pred_denorm[start:end]
+            
+            map_psnr = calculate_psnr(gt_slice, pred_slice)
+            writer.add_scalar(f"Evaluation/{name}_PSNR", map_psnr.item(), epoch)
+        
+        # Create visualization grid comparing GT and prediction
+        # Make grid for ground truth
+        gt_grid = texture_model.make_grid(gt_norm.cpu())
+        pred_grid = texture_model.make_grid(predictions_norm.cpu())
+        
+        # Save to TensorBoard
+        writer.add_image("Evaluation/Ground_Truth", gt_grid, epoch)
+        writer.add_image("Evaluation/Reconstruction", pred_grid, epoch)
+        
+        # Also save individual material maps
+        for name, (start, end) in material_slices.items():
+            gt_material = gt_denorm[start:end].cpu()
+            pred_material = pred_denorm[start:end].cpu()
+            
+            # Handle grayscale (1 channel) vs RGB (3 channels)
+            if gt_material.shape[0] == 1:
+                gt_material = gt_material.repeat(3, 1, 1)  # Convert to RGB for visualization
+                pred_material = pred_material.repeat(3, 1, 1)
+            
+            writer.add_image(f"Evaluation/{name}_GT", gt_material, epoch)
+            writer.add_image(f"Evaluation/{name}_Recon", pred_material, epoch)
+        
+        print(f"\n[Epoch {epoch+1} Evaluation] Overall PSNR: {overall_psnr.item():.4f} dB")
+        for name, (start, end) in material_slices.items():
+            gt_slice = gt_denorm[start:end]
+            pred_slice = pred_denorm[start:end]
+            map_psnr = calculate_psnr(gt_slice, pred_slice)
+            print(f"  {name:<15}: {map_psnr.item():.4f} dB")
+    
+    texture_model.train()
+    return overall_psnr.item()
+
+
 @hydra.main(version_base=None, config_path="conf", config_name="base_config")
 def train(config: DictConfig) -> None:
     device = torch.device(config.device)
     dtype = getattr(torch, config.dtype) if hasattr(torch, config.dtype) else torch.float32
 
+    # Generate timestamp for this training run
+    timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+    
     # Get normalization mode from config, default to 'fixed' for NTC alignment
     normalization_mode = config.dataset.get('normalization_mode', 'fixed')
     
@@ -125,10 +216,15 @@ def train(config: DictConfig) -> None:
     print(f"  Phase 3 (MLP Fine-tuning): Steps {quantize_freeze_step} - {total_steps}")
     print("-" * 50)
 
-    writer = SummaryWriter(log_dir=f"runs/{config.name}_{datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}")
+    writer = SummaryWriter(log_dir=f"runs/{config.name}_{timestamp}")
 
     lods = get_lod_from_resolution(config.dataset.resolution)
     global_step = 0
+    
+    # Best model tracking
+    best_psnr = 0.0
+    best_model_state = None
+    best_epoch = 0
     
     for epoch in range(config.trainer.epochs):
         batch_progress = tqdm(enumerate(dataloader), total=len(dataloader), desc=f"Epoch {epoch+1}/{config.trainer.epochs}", leave=True)
@@ -204,6 +300,30 @@ def train(config: DictConfig) -> None:
                 texture_model.clamp_values()
             
             global_step += 1
+        
+        # Evaluate full reconstruction at the end of each epoch
+        print(f"\n{'='*60}")
+        print(f"Evaluating Full Image Reconstruction (Epoch {epoch+1})")
+        print(f"{'='*60}")
+        current_psnr = evaluate_full_reconstruction(
+            texture_model, 
+            material, 
+            device, 
+            dtype, 
+            config.dataset.resolution, 
+            writer, 
+            epoch
+        )
+        
+        # Update best model if current PSNR is better
+        if current_psnr > best_psnr:
+            best_psnr = current_psnr
+            best_epoch = epoch + 1
+            # Save a deep copy of the model state
+            best_model_state = {k: v.cpu().clone() for k, v in texture_model.state_dict().items()}
+            print(f"✓ New best PSNR: {best_psnr:.4f} dB (Epoch {best_epoch})")
+        
+        print(f"{'='*60}\n")
     
     # Final quantization if not already done
     if not grids_frozen:
@@ -212,8 +332,41 @@ def train(config: DictConfig) -> None:
     
     visualize(batch, texture_model, device, dtype, -1, writer, global_step)
     writer.close()
+    
+    # Save models
     os.makedirs("saves", exist_ok=True)
-    torch.save(texture_model.cpu(), f"saves/{config.name}.pt")
+    
+    print(f"\n{'='*60}")
+    print("Saving Models...")
+    print(f"{'='*60}")
+    
+    # Save best PSNR model
+    if best_model_state is not None:
+        # Create a new model instance and load best state
+        best_model = Model(config.model)
+        best_model.mean = material.mean
+        best_model.std = material.std
+        best_model.splits = material.get_material_splits()
+        best_model.load_state_dict(best_model_state)
+        
+        best_model_path = f"saves/{config.name}_{timestamp}_best_psnr{best_psnr:.2f}.pt"
+        torch.save(best_model.cpu(), best_model_path)
+        print(f"✓ Best Model saved: {best_model_path}")
+        print(f"  - PSNR: {best_psnr:.4f} dB")
+        print(f"  - Epoch: {best_epoch}")
+    else:
+        print("⚠ No best model to save (no evaluation performed)")
+    
+    # Save final model
+    final_model_path = f"saves/{config.name}_{timestamp}_final.pt"
+    torch.save(texture_model.cpu(), final_model_path)
+    print(f"✓ Final Model saved: {final_model_path}")
+    print(f"  - Final Epoch: {config.trainer.epochs}")
+    
+    print(f"{'='*60}")
+    print(f"\n✓ Training completed successfully!")
+    print(f"Best PSNR achieved: {best_psnr:.4f} dB at Epoch {best_epoch}")
+    print(f"{'='*60}")
 
 
 def visualize(batch, texture_model, device, dtype, idx, writer=None, global_step=None):

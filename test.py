@@ -5,6 +5,7 @@ from model.model import Model
 from data.dataset import VariableTileDataset
 from utils import calculate_psnr
 import os
+import datetime
 from PIL import Image
 import numpy as np
 
@@ -12,6 +13,9 @@ import numpy as np
 def main(config: DictConfig) -> None:
     device = torch.device(config.device)
     dtype = getattr(torch, config.dtype) if hasattr(torch, config.dtype) else torch.float32
+
+    # Generate timestamp for output directory
+    timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
 
     print(f"Loading Ground Truth from: {config.dataset.image_path}")
     # Initialize dataset to get the ground truth image
@@ -24,9 +28,31 @@ def main(config: DictConfig) -> None:
 
     model_path = f"saves/{config.name}.pt"
     if not os.path.exists(model_path):
-        print(f"\nError: Model checkpoint not found at {model_path}")
-        print(f"Please train the model first using 'python train.py'")
-        return
+        # Try to find the best PSNR model first, then latest model with timestamp
+        saves_dir = "saves"
+        if os.path.exists(saves_dir):
+            model_files = [f for f in os.listdir(saves_dir) if f.startswith(config.name) and f.endswith('.pt')]
+            if model_files:
+                # Prioritize best PSNR models
+                best_models = [f for f in model_files if '_best_psnr' in f]
+                if best_models:
+                    # Sort by modification time and get the latest best model
+                    best_models.sort(key=lambda x: os.path.getmtime(os.path.join(saves_dir, x)), reverse=True)
+                    model_path = os.path.join(saves_dir, best_models[0])
+                    print(f"Using best PSNR model: {model_path}")
+                else:
+                    # Fall back to latest model
+                    model_files.sort(key=lambda x: os.path.getmtime(os.path.join(saves_dir, x)), reverse=True)
+                    model_path = os.path.join(saves_dir, model_files[0])
+                    print(f"Using latest model: {model_path}")
+            else:
+                print(f"\nError: Model checkpoint not found at {model_path}")
+                print(f"Please train the model first using 'python train.py'")
+                return
+        else:
+            print(f"\nError: Model checkpoint not found at {model_path}")
+            print(f"Please train the model first using 'python train.py'")
+            return
 
     print(f"Loading Model from: {model_path}")
     # Load the full model object
@@ -80,7 +106,7 @@ def main(config: DictConfig) -> None:
         # -------------------------------------------------------------------
         # Save decompressed images
         # -------------------------------------------------------------------
-        output_dir = f"outputs/{config.name}"
+        output_dir = f"outputs/{config.name}_{timestamp}"
         os.makedirs(output_dir, exist_ok=True)
         
         print(f"\nSaving decompressed images to: {output_dir}/")
