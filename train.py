@@ -43,16 +43,14 @@ def compute_normal_cosine_loss(pred, target, normal_slice):
     return 1.0 - cosine_sim.mean()
 
 
-def evaluate_full_reconstruction(texture_model, material, device, dtype, resolution, writer, epoch):
+def evaluate_full_reconstruction(texture_model, material, device, dtype, resolution, writer, epoch, quantize: bool = False):
     """
-    Evaluate full image reconstruction after compression.
-    
-    This function:
-    1. Reconstructs the full resolution image using the compressed model
-    2. Compares with the original ground truth image
-    3. Calculates overall and per-material PSNR
-    4. Saves visualization to TensorBoard
-    
+    Evaluate full image reconstruction.
+
+    Notes:
+        - When quantize=False, this measures full-precision reconstruction quality.
+        - When quantize=True, this measures reconstruction quality under (simulated) quantization.
+
     Args:
         texture_model: The trained model
         material: The material object containing ground truth
@@ -61,7 +59,8 @@ def evaluate_full_reconstruction(texture_model, material, device, dtype, resolut
         resolution: Image resolution
         writer: TensorBoard writer
         epoch: Current epoch number
-    
+        quantize: Whether to enable quantization simulation in the forward pass.
+
     Returns:
         overall_psnr: Overall PSNR value (float)
     """
@@ -75,8 +74,8 @@ def evaluate_full_reconstruction(texture_model, material, device, dtype, resolut
         h, w = resolution, resolution
         coordinates = torch.tensor([[0, 0]], device=device, dtype=torch.long)
         
-        # Forward pass with quantization enabled (simulating compression)
-        predictions_norm = texture_model(coordinates, h, w, lod=0, quantize=False)
+        # Forward pass (optionally with quantization simulation)
+        predictions_norm = texture_model(coordinates, h, w, lod=0, quantize=quantize)
         predictions_norm = predictions_norm.squeeze(0)  # Remove batch dim -> [C, H, W]
         
         # Denormalize both ground truth and predictions
@@ -120,7 +119,8 @@ def evaluate_full_reconstruction(texture_model, material, device, dtype, resolut
             writer.add_image(f"Evaluation/{name}_GT", gt_material, epoch)
             writer.add_image(f"Evaluation/{name}_Recon", pred_material, epoch)
         
-        print(f"\n[Epoch {epoch+1} Evaluation] Overall PSNR: {overall_psnr.item():.4f} dB")
+        q_tag = "Quant" if quantize else "FP"
+        print(f"\n[Epoch {epoch+1} Evaluation/{q_tag}] Overall PSNR: {overall_psnr.item():.4f} dB")
         for name, (start, end) in material_slices.items():
             gt_slice = gt_denorm[start:end]
             pred_slice = pred_denorm[start:end]
@@ -138,10 +138,14 @@ def train(config: DictConfig) -> None:
 
     # Generate timestamp for this training run
     timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+
+    # FP-only mode: focus on network/LOD/sampling alignment without any quantization/freeze.
+    # You can set trainer.fp_only: true/false in the yaml.
+    fp_only = bool(config.trainer.get('fp_only', True))
     
     # Get normalization mode from config, default to 'fixed' for NTC alignment
     normalization_mode = config.dataset.get('normalization_mode', 'fixed')
-    
+
     dataset = VariableTileDataset(
         config.dataset.image_path, 
         config.dataset.tile_size, 
@@ -209,11 +213,15 @@ def train(config: DictConfig) -> None:
     simulate_quantization = False  # Start with full precision
     grids_frozen = False
     current_phase = 1
-    
-    print(f"Training Phases:")
-    print(f"  Phase 1 (Full Precision): Steps 0 - {quantize_start_step}")
-    print(f"  Phase 2 (Quantization Noise): Steps {quantize_start_step} - {quantize_freeze_step}")
-    print(f"  Phase 3 (MLP Fine-tuning): Steps {quantize_freeze_step} - {total_steps}")
+
+    if fp_only:
+        print("Training Mode: FP-only (quantization/freeze disabled)")
+    else:
+        print("Training Mode: NTC-style (3-phase with quantization/freeze)")
+        print(f"Training Phases:")
+        print(f"  Phase 1 (Full Precision): Steps 0 - {quantize_start_step}")
+        print(f"  Phase 2 (Quantization Noise): Steps {quantize_start_step} - {quantize_freeze_step}")
+        print(f"  Phase 3 (MLP Fine-tuning): Steps {quantize_freeze_step} - {total_steps}")
     print("-" * 50)
 
     writer = SummaryWriter(log_dir=f"runs/{config.name}_{timestamp}")
@@ -229,22 +237,26 @@ def train(config: DictConfig) -> None:
     for epoch in range(config.trainer.epochs):
         batch_progress = tqdm(enumerate(dataloader), total=len(dataloader), desc=f"Epoch {epoch+1}/{config.trainer.epochs}", leave=True)
         for i, batch in batch_progress:
-            # Check and update training phase
-            if global_step >= quantize_start_step and current_phase == 1:
-                current_phase = 2
-                simulate_quantization = True
-                print(f'\n[Step {global_step}] Entering Phase 2: Quantization Noise Injection')
-            
-            if global_step >= quantize_freeze_step and current_phase == 2:
-                current_phase = 3
-                print(f'\n[Step {global_step}] Entering Phase 3: MLP Fine-tuning')
-                # Freeze feature grids
-                texture_model.clamp_values()
-                texture_model.quantize_grid_and_freeze()
-                grids_frozen = True
-                simulate_quantization = False  # No longer need to simulate
-                print('Feature grids frozen and quantized')
-            
+            # Check and update training phase (disabled for FP-only)
+            if not fp_only:
+                if global_step >= quantize_start_step and current_phase == 1:
+                    current_phase = 2
+                    simulate_quantization = True
+                    print(f'\n[Step {global_step}] Entering Phase 2: Quantization Noise Injection')
+                
+                if global_step >= quantize_freeze_step and current_phase == 2:
+                    current_phase = 3
+                    print(f'\n[Step {global_step}] Entering Phase 3: MLP Fine-tuning')
+                    # Freeze feature grids
+                    texture_model.clamp_values()
+                    texture_model.quantize_grid_and_freeze()
+                    grids_frozen = True
+                    simulate_quantization = False  # No longer need to simulate
+                    print('Feature grids frozen and quantized')
+            else:
+                simulate_quantization = False
+                current_phase = 1
+
             optimizer.zero_grad()
 
             lod = sample_lod(lods)
@@ -290,7 +302,7 @@ def train(config: DictConfig) -> None:
             writer.add_scalar("Metrics/PSNR", psnr, global_step)
 
             if i % 10000 == 0:
-                visualize(batch, texture_model, device, dtype, i, writer, global_step)
+                visualize(batch, texture_model, device, dtype, i, writer, global_step, quantize=simulate_quantization)
 
             # Clamp values during Phase 1 and 2
             if not grids_frozen:
@@ -309,7 +321,8 @@ def train(config: DictConfig) -> None:
             dtype, 
             config.dataset.resolution, 
             writer, 
-            epoch
+            epoch,
+            quantize=(simulate_quantization and (not fp_only))
         )
         
         # Update best model if current PSNR is better
@@ -323,11 +336,11 @@ def train(config: DictConfig) -> None:
         print(f"{'='*60}\n")
     
     # Final quantization if not already done
-    if not grids_frozen:
+    if (not fp_only) and (not grids_frozen):
         texture_model.clamp_values()
         texture_model.quantize_grid_and_freeze()
     
-    visualize(batch, texture_model, device, dtype, -1, writer, global_step)
+    visualize(batch, texture_model, device, dtype, -1, writer, global_step, quantize=False)
     writer.close()
     
     # Save models
@@ -366,14 +379,14 @@ def train(config: DictConfig) -> None:
     print(f"{'='*60}")
 
 
-def visualize(batch, texture_model, device, dtype, idx, writer=None, global_step=None):
+def visualize(batch, texture_model, device, dtype, idx, writer=None, global_step=None, quantize: bool = False):
     with torch.no_grad():
         for lod in range(8):
             pixel_values, coordinates = batch[lod]["pixel_values"], batch[lod]["coordinates"]
             tile_size = batch[lod]["tile_size"]
             pixel_values = pixel_values.to(device=device, dtype=dtype)
             coordinates = coordinates.to(device=device, dtype=torch.long)
-            predictions = texture_model(coordinates, tile_size[0], tile_size[0], lod)
+            predictions = texture_model(coordinates, tile_size[0], tile_size[0], lod, quantize=quantize)
             # predictions = predictions.cpu()
             materials = []
             for j in range(predictions.shape[0]):
