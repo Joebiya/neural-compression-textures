@@ -9,19 +9,25 @@ from data.material import Material
 import numpy as np
 
 
-def sample_lod(lod_list, p=0.05):
-    # Generate the first random uniform number
-    random_number = np.random.rand()
-
-    if random_number <= p:
-        # Pick a number uniformly from the list
-        return np.random.choice(lod_list)
-    else:
-        # Generate another uniform random number
-        x = np.random.rand()
-        # Calculate floor(-log_4(x))
-        result = np.floor(-np.log(x) / np.log(4))
-        return result
+def sample_lod(lod_list):
+    """
+    Sample LOD level using linear probability decay.
+    P(lod) ∝ (max_lod - lod + 1)
+    
+    This gives higher probability to lower LOD levels (higher resolution),
+    which aligns with NTC's training strategy.
+    """
+    lod_array = np.array(lod_list)
+    max_lod = lod_array.max()
+    
+    # Calculate linear weights: higher weight for lower LOD
+    weights = max_lod - lod_array + 1
+    
+    # Normalize to probability distribution
+    probabilities = weights / weights.sum()
+    
+    # Sample from the distribution
+    return np.random.choice(lod_array, p=probabilities)
 
 
 def sample_tile_coordinates(image_size, tile_size, num_samples):
@@ -35,12 +41,12 @@ def sample_tile_coordinates(image_size, tile_size, num_samples):
 
 
 class VariableTileDataset(Dataset):
-    def __init__(self, image_path, tile_size, resolution, dtype, train_len):
+    def __init__(self, image_path, tile_size, resolution, dtype, train_len, normalization_mode='fixed'):
         self.dtype = dtype
         self.resolution = resolution
         self.levels = [(i, int(self.resolution / (2**i))) for i in range(int(math.log2(self.resolution))+1)]
         self.lod_list = [i for i, _ in self.levels]
-        self.image = Material()
+        self.image = Material(normalization_mode=normalization_mode)
         self.image.process_images(image_path, resolution, dtype)
         self.tile_size = tile_size
         self.channels, self.image_height, self.image_width = self.image.result_tensor.shape

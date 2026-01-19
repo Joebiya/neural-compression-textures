@@ -31,17 +31,22 @@ class MLP(nn.Module):
 
         self.layers = nn.Sequential()
 
+        # Input layer
         self.layers.append(nn.Conv2d(in_channels, hidden_channels, 1))
-        nn.init.kaiming_normal_(self.layers[-1].weight, mode='fan_out', nonlinearity='relu')
+        nn.init.kaiming_uniform_(self.layers[-1].weight, mode='fan_in', nonlinearity='relu')
         nn.init.zeros_(self.layers[-1].bias)
         self.layers.append(HardGELU())
+        
+        # Hidden layers
         for _ in range(num_layers - 2):
             self.layers.append(nn.Conv2d(hidden_channels, hidden_channels, 1))
-            nn.init.kaiming_normal_(self.layers[-1].weight, mode='fan_out', nonlinearity='relu')
+            nn.init.kaiming_uniform_(self.layers[-1].weight, mode='fan_in', nonlinearity='relu')
             nn.init.zeros_(self.layers[-1].bias)
             self.layers.append(HardGELU())
+        
+        # Output layer (use nonlinearity='linear' for final layer)
         self.layers.append(nn.Conv2d(hidden_channels, out_channels, 1))
-        nn.init.kaiming_normal_(self.layers[-1].weight, mode='fan_out', nonlinearity='relu')
+        nn.init.kaiming_uniform_(self.layers[-1].weight, mode='fan_in', nonlinearity='linear')
         nn.init.zeros_(self.layers[-1].bias)
 
     def forward(self, x):

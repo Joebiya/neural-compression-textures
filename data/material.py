@@ -6,7 +6,17 @@ from torchvision.utils import make_grid
 
 
 class Material:
-    def __init__(self):
+    def __init__(self, normalization_mode='per_image'):
+        """
+        Initialize Material with specified normalization mode.
+        
+        Args:
+            normalization_mode: One of 'per_image', 'fixed', 'dataset'
+                - 'per_image': Calculate mean/std per image (original behavior)
+                - 'fixed': Use fixed mean=0.5, std=0.5 (NTC default)
+                - 'dataset': Use dataset-wide statistics (for multi-image training)
+        """
+        self.normalization_mode = normalization_mode
         self.keyword_order = ["diffuse", "normal", "roughness", "occlusion", "metallic", "specular", "displacement"]
         self.texture_keywords = {
             self.keyword_order[0]: ["diffuse", "albedo", "color", "diff"],
@@ -86,11 +96,25 @@ class Material:
                 self.material_count += 1
 
         tensor = torch.cat(texture_list, dim=0)
-        # After processing all images, calculate the mean and std for normalization
-        self.mean = tensor.mean(dim=[1, 2])  # Mean along the channel dimensions
-        min_val = tensor.amin(dim=[1, 2])
-        max_val = tensor.amax(dim=[1, 2])
-        self.std = torch.max(max_val - self.mean, self.mean - min_val)
+        
+        # Calculate mean and std based on normalization mode
+        if self.normalization_mode == 'fixed':
+            # NTC default: fixed normalization with mean=0.5, std=0.5
+            self.mean = torch.full((tensor.shape[0],), 0.5, dtype=dtype)
+            self.std = torch.full((tensor.shape[0],), 0.5, dtype=dtype)
+        elif self.normalization_mode == 'dataset':
+            # Dataset-wide statistics (placeholder for multi-image training)
+            # For now, use per-image statistics
+            self.mean = tensor.mean(dim=[1, 2])
+            min_val = tensor.amin(dim=[1, 2])
+            max_val = tensor.amax(dim=[1, 2])
+            self.std = torch.max(max_val - self.mean, self.mean - min_val)
+        else:  # 'per_image' (default, original behavior)
+            self.mean = tensor.mean(dim=[1, 2])
+            min_val = tensor.amin(dim=[1, 2])
+            max_val = tensor.amax(dim=[1, 2])
+            self.std = torch.max(max_val - self.mean, self.mean - min_val)
+        
         self.result_tensor = self.normalize(tensor)
 
     def slice_by_material(self, material_type):
@@ -99,6 +123,16 @@ class Material:
             return self.result_tensor[start:end]
         else:
             raise ValueError(f"Material type '{material_type}' not found in processed tensor.")
+    
+    def has_normal_map(self):
+        """Check if this material contains a normal map."""
+        return 'normal' in self.material_slices
+    
+    def get_normal_slice(self):
+        """Get the channel indices for normal map."""
+        if 'normal' in self.material_slices:
+            return self.material_slices['normal']
+        return None
 
     def normalize(self, tensor=None):
         if tensor is None:
