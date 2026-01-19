@@ -1,59 +1,31 @@
+# Base Configuration - Common settings for all textures
+# Texture-specific configs should inherit from this file using: defaults: - base_config
+
 device: 'cuda:0'
 dtype: 'float32'
-name: ground068_model_high_quality
+
+# Training hyperparameters (common for all textures)
 trainer:
-  epochs: 1
-  lr_features: 0.02      # NTC aligned: reduced from 0.1
-  lr_mlp: 0.002          # NTC aligned: reduced from 0.005
+  epochs: 10
+  lr_features: 0.02      
+  lr_mlp: 0.002          #
   quantize_start: 0.7    # Start quantization noise at 70%
   quantize_freeze: 0.9   # Freeze grids at 90%
   normal_loss_weight: 0.5  # Weight for normal map cosine loss
+
+# Dataset settings (will be overridden by texture-specific configs)
 dataset:
-  image_path: 'texture_sets/Ground068_1K-JPG'
   tile_size: 256
-  resolution: 1024
-  train_len: 120000
   normalization_mode: 'fixed'  # NTC default: 'fixed' (mean=0.5, std=0.5)
+
+# Dataloader settings (common for all textures)
 dataloader:
   batch_size: 8
   num_workers: 8
+
+# Model architecture (common settings, some will be overridden)
 model:
-  in_channels: 9         # NTC aligned: 8 (Grid features) + 1 (LOD)
   hidden_channels: 32    # NTC aligned: reduced from 64
-  out_channels: 9
   num_layers: 3          # NTC aligned: increased from 2
   features:
-    resolution: 1024
     circular: True
-    feature_levels:
-      # Level 1: High resolution features
-      - grid:
-          channels: 8    # NTC aligned: reduced from 16
-          h: 512
-          w: 512
-        lod: [0, 1, 2, 3]
-        quantization: 8
-      
-      # Level 2: Medium resolution features
-      - grid:
-          channels: 8    # NTC aligned: reduced from 16
-          h: 128
-          w: 128
-        lod: [4, 5]
-        quantization: 8
-
-      # Level 3: Low resolution features
-      - grid:
-          channels: 8    # NTC aligned: reduced from 16
-          h: 32
-          w: 32
-        lod: [6, 7]
-        quantization: 8
-
-      # Level 4: Lowest resolution features
-      - grid:
-          channels: 8    # NTC aligned: reduced from 16
-          h: 8
-          w: 8
-        lod: [8, 9, 10]
-        quantization: 8

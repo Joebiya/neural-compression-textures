@@ -1,0 +1,126 @@
+# Template for creating new texture configurations
+# Copy this file and modify the values for your specific texture
+
+# Inherit from base config (DO NOT MODIFY THIS LINE)
+defaults:
+  - base_config
+  - _self_
+
+# ============================================================
+# TEXTURE-SPECIFIC SETTINGS (MODIFY THESE)
+# ============================================================
+
+# Texture name (used for saving models and logs)
+name: YourTextureName_1k
+
+# Dataset settings
+dataset:
+  image_path: 'dataset/YourTextureName'  # Path to your texture directory
+  resolution: 1024                        # Texture resolution (1024, 2048, 4096, etc.)
+  train_len: 120000                       # Training samples (increase for higher resolution)
+
+# Model settings
+model:
+  in_channels: 9         # Grid channels + 1 (LOD). Formula: grid_channels + 1
+  out_channels: 9        # Total texture channels (e.g., diffuse(3) + normal(3) + roughness(1) + metallic(1) + occlusion(1) = 9)
+  
+  features:
+    resolution: 1024     # Must match dataset.resolution
+    feature_levels:
+      # ============================================================
+      # FEATURE GRID CONFIGURATION
+      # ============================================================
+      # Adjust grid sizes and LOD levels based on your needs
+      # - Higher grid sizes = better quality, larger file size
+      # - More channels = better quality, larger file size
+      # - LOD levels must cover all levels from 0 to log2(resolution)
+      
+      # Level 1: High resolution features
+      - grid:
+          channels: 8    # Number of feature channels
+          h: 512         # Grid height (typically resolution / 2)
+          w: 512         # Grid width (typically resolution / 2)
+        lod: [0, 1, 2, 3]  # LOD levels handled by this grid
+        quantization: 8    # Quantization bits (8 = 1 byte per value)
+      
+      # Level 2: Medium resolution features
+      - grid:
+          channels: 8
+          h: 128         # resolution / 8
+          w: 128
+        lod: [4, 5]
+        quantization: 8
+
+      # Level 3: Low resolution features
+      - grid:
+          channels: 8
+          h: 32          # resolution / 32
+          w: 32
+        lod: [6, 7]
+        quantization: 8
+
+      # Level 4: Lowest resolution features
+      - grid:
+          channels: 8
+          h: 8           # resolution / 128
+          w: 8
+        lod: [8, 9, 10]  # For 1024: max LOD = log2(1024) = 10
+        quantization: 8
+
+# ============================================================
+# OPTIONAL OVERRIDES (uncomment to customize)
+# ============================================================
+
+# Override training settings
+# trainer:
+#   epochs: 50
+#   lr_features: 0.02
+#   lr_mlp: 0.002
+
+# Override model architecture
+# model:
+#   hidden_channels: 32
+#   num_layers: 3
+
+# Override dataloader settings
+# dataloader:
+#   batch_size: 4
+#   num_workers: 4
+
+# ============================================================
+# COMPRESSION LEVEL GUIDELINES
+# ============================================================
+# 
+# Balanced (Default):
+#   - Grid channels: 8
+#   - Hidden channels: 32
+#   - Epochs: 40
+#   - Quality: ⭐⭐⭐⭐⭐
+#   - Size: Medium
+#
+# High Compression:
+#   - Grid channels: 6
+#   - Hidden channels: 24
+#   - Epochs: 60
+#   - Quality: ⭐⭐⭐⭐
+#   - Size: Small
+#
+# Ultra Compression:
+#   - Grid channels: 4
+#   - Hidden channels: 16
+#   - Epochs: 80
+#   - Quality: ⭐⭐⭐
+#   - Size: Tiny
+#
+# ============================================================
+# LOD LEVEL CALCULATION
+# ============================================================
+#
+# Maximum LOD = log2(resolution)
+# - 1024x1024: LOD 0-10 (11 levels)
+# - 2048x2048: LOD 0-11 (12 levels)
+# - 4096x4096: LOD 0-12 (13 levels)
+#
+# Ensure all LOD levels are covered in feature_levels!
+#
+# ============================================================

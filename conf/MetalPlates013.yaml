@@ -1,0 +1,57 @@
+# Inherit from base config
+defaults:
+  - base_config
+  - _self_
+
+# Texture-specific information
+name: MetalPlates013
+
+# Training settings (adjusted for high compression)
+trainer:
+  epochs: 10  
+
+# Dataset settings (texture-specific)
+dataset:
+  image_path: 'dataset/MetalPlates013'
+  resolution: 2048
+  train_len: 100000
+
+# Model settings (high compression - fewer parameters)
+model:
+  in_channels: 7         # 6 (Grid features) + 1 (LOD)
+  out_channels: 10       # Total channels
+  hidden_channels: 24    # Reduced from 32
+  features:
+    resolution: 2048
+    feature_levels:
+      # Level 1: High resolution features (reduced size)
+      - grid:
+          channels: 6    # Reduced from 8
+          h: 512
+          w: 512
+        lod: [0, 1, 2, 3]
+        quantization: 8
+      
+      # Level 2: Medium resolution features
+      - grid:
+          channels: 6
+          h: 128
+          w: 128
+        lod: [4, 5]
+        quantization: 8
+
+      # Level 3: Low resolution features
+      - grid:
+          channels: 6
+          h: 32
+          w: 32
+        lod: [6, 7]
+        quantization: 8
+
+      # Level 4: Lowest resolution features
+      - grid:
+          channels: 6
+          h: 8
+          w: 8
+        lod: [8, 9, 10, 11]
+        quantization: 8
