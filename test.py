@@ -5,6 +5,8 @@ from model.model import Model
 from data.dataset import VariableTileDataset
 from utils import calculate_psnr
 import os
+from PIL import Image
+import numpy as np
 
 @hydra.main(version_base=None, config_path="conf", config_name="base_config")
 def main(config: DictConfig) -> None:
@@ -28,7 +30,8 @@ def main(config: DictConfig) -> None:
 
     print(f"Loading Model from: {model_path}")
     # Load the full model object
-    model = torch.load(model_path, map_location=device)
+    # Note: weights_only=False is required to load the full model object (not just weights)
+    model = torch.load(model_path, map_location=device, weights_only=False)
     model.eval()
     model.to(device=device, dtype=dtype)
 
@@ -72,6 +75,45 @@ def main(config: DictConfig) -> None:
             
             map_psnr = calculate_psnr(gt_slice, pred_slice)
             print(f"  {name:<15}: {map_psnr:.4f} dB")
+        print(f"{'='*40}")
+        
+        # -------------------------------------------------------------------
+        # Save decompressed images
+        # -------------------------------------------------------------------
+        output_dir = f"outputs/{config.name}"
+        os.makedirs(output_dir, exist_ok=True)
+        
+        print(f"\nSaving decompressed images to: {output_dir}/")
+        
+        # Move tensors to CPU and convert to numpy
+        predictions_np = predictions_denorm.cpu().numpy()
+        gt_np = gt_denorm.cpu().numpy()
+        
+        for name, (start, end) in material_slices.items():
+            # Get the predicted and ground truth slices
+            pred_slice = predictions_np[start:end]  # [C, H, W]
+            gt_slice = gt_np[start:end]
+            
+            # Convert to [H, W, C] format and scale to [0, 255]
+            pred_img = np.transpose(pred_slice, (1, 2, 0))  # [H, W, C]
+            gt_img = np.transpose(gt_slice, (1, 2, 0))
+            
+            # Handle grayscale (1 channel) vs RGB (3 channels)
+            if pred_img.shape[2] == 1:
+                pred_img = pred_img.squeeze(2)  # [H, W]
+                gt_img = gt_img.squeeze(2)
+            
+            # Convert to uint8
+            pred_img = (pred_img * 255).clip(0, 255).astype(np.uint8)
+            gt_img = (gt_img * 255).clip(0, 255).astype(np.uint8)
+            
+            # Save images
+            Image.fromarray(pred_img).save(f"{output_dir}/{name}_decompressed.png")
+            Image.fromarray(gt_img).save(f"{output_dir}/{name}_ground_truth.png")
+            
+            print(f"  Saved: {name}_decompressed.png & {name}_ground_truth.png")
+        
+        print(f"\n✓ All images saved successfully!")
         print(f"{'='*40}")
 
 if __name__ == "__main__":

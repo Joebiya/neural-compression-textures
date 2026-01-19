@@ -107,7 +107,10 @@ class Material:
         if self.mean.shape[0] != tensor.shape[0] or self.std.shape[0] != tensor.shape[0]:
             raise ValueError("Mean and std length must be equal to the number of channels in the tensor.")
 
-        tensor = normalize(tensor, self.mean, self.std)
+        # Ensure mean and std are on the same device as the input tensor
+        mean = self.mean.to(tensor.device)
+        std = self.std.to(tensor.device)
+        tensor = normalize(tensor, mean, std)
         return tensor
 
     def denormalize(self, tensor=None):
@@ -117,7 +120,10 @@ class Material:
         if self.mean.shape[0] != tensor.shape[0] or self.std.shape[0] != tensor.shape[0]:
             raise ValueError("Mean and std length must be equal to the number of channels in the tensor.")
 
-        return torch.clamp(tensor * self.std[:, None, None] + self.mean[:, None, None], 0, 1)
+        # Ensure mean and std are on the same device as the input tensor
+        mean = self.mean.to(tensor.device)
+        std = self.std.to(tensor.device)
+        return torch.clamp(tensor * std[:, None, None] + mean[:, None, None], 0, 1)
 
     def get_material_splits(self):
         return [self.material_slices[t][1]-self.material_slices[t][0] for t in self.keyword_order if t in self.material_slices]

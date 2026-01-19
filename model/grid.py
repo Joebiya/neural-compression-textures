@@ -69,9 +69,11 @@ class FeatureGrid(nn.Module):
         # Standard grid_sample is (x, y). 
         # I will preserve the original logic assuming full_x is actually x.
         
-        # Correction: The original code cat(y, x) is suspicious for grid_sample unless the author swizzled somewhere.
-        # But let's stick to (x, y) for grid_sample.
-        full_coordinates = torch.cat((full_x, full_y), dim=-1)
+        # Correction: Based on convert_coordinate_start logic:
+        # full_x actually contains Y coordinates (Row indices)
+        # full_y actually contains X coordinates (Column indices)
+        # grid_sample expects (x, y).
+        full_coordinates = torch.cat((full_y, full_x), dim=-1)
 
         full_coordinates = full_coordinates.to(device=self.grid.device, dtype=self.grid.dtype)
 

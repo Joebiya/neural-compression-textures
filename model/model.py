@@ -35,11 +35,23 @@ class Model(nn.Module):
         return self.make_grid(material[0])
 
     def denormalize(self, tensor):
-        # This method assumes the input mean and std are tensors with the same number of elements as channels in 'tensor'
-        if self.mean.shape[0] != tensor.shape[0] or self.std.shape[0] != tensor.shape[0]:
-            raise ValueError("Mean and std length must be equal to the number of channels in the tensor.")
+        # Handle batched (B, C, H, W) and unbatched (C, H, W) tensors
+        if tensor.ndim == 4:
+            # Batched: Check channel dimension at index 1
+            if self.mean.shape[0] != tensor.shape[1] or self.std.shape[0] != tensor.shape[1]:
+                raise ValueError(f"Mean/Std length ({self.mean.shape[0]}) must match tensor channels ({tensor.shape[1]}).")
+            mean = self.mean[None, :, None, None]
+            std = self.std[None, :, None, None]
+        elif tensor.ndim == 3:
+            # Unbatched: Check channel dimension at index 0
+            if self.mean.shape[0] != tensor.shape[0] or self.std.shape[0] != tensor.shape[0]:
+                raise ValueError(f"Mean/Std length ({self.mean.shape[0]}) must match tensor channels ({tensor.shape[0]}).")
+            mean = self.mean[:, None, None]
+            std = self.std[:, None, None]
+        else:
+            raise ValueError(f"Unsupported tensor dimension: {tensor.ndim}. Expected 3 or 4.")
 
-        return torch.clamp(tensor * self.std[:, None, None] + self.mean[:, None, None], 0, 1)
+        return torch.clamp(tensor * std + mean, 0, 1)
 
     def split_material(self, tensor):
         materials = torch.split(tensor, self.splits, dim=0)

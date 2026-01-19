@@ -1,9 +1,9 @@
 device: 'cuda:0'
 dtype: 'float32'
-name: ground068_model_ntc_aligned
+name: ground068_model_high_quality
 trainer:
   epochs: 1
-  lr_features: 0.01
+  lr_features: 0.1
   lr_mlp: 0.005
 dataset:
   image_path: 'texture_sets/Ground068_1K-JPG'
@@ -14,43 +14,42 @@ dataloader:
   batch_size: 8
   num_workers: 8
 model:
-  in_channels: 17  # Grid(16) + LOD(1) = 17.  Removed Positional Encoding.
-  hidden_channels: 32 # NTC uses small MLPs (e.g. 16-32)
+  in_channels: 17  # 16 (Grid) + 1 (LOD)
+  hidden_channels: 64 # Increased for quality
   out_channels: 9
   num_layers: 2
   features:
     resolution: 1024
     circular: True
     feature_levels:
-      # Level 1: High Detail
+      # Level 1: High Quality (512x512)
       - grid:
-          channels: 16
-          h: 256
-          w: 256
+          channels: 16 # Increased from 8
+          h: 512       # Increased from 256
+          w: 512
         lod: [0, 1, 2, 3]
         quantization: 8
       
-      # Level 2: Medium Detail
+      # Level 2
       - grid:
           channels: 16
-          h: 64
-          w: 64
+          h: 128       # Increased from 64
+          w: 128
         lod: [4, 5]
         quantization: 8
 
-      # Level 3: Low Detail
+      # Level 3
       - grid:
           channels: 16
-          h: 16
-          w: 16
+          h: 32
+          w: 32
         lod: [6, 7]
         quantization: 8
 
-      # Level 4: Base Detail
+      # Level 4
       - grid:
           channels: 16
-          h: 4
-          w: 4
+          h: 8
+          w: 8
         lod: [8, 9, 10]
         quantization: 8
-    # No positional_encoding section needed anymore

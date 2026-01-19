@@ -79,20 +79,28 @@ def train(config: DictConfig) -> None:
             predictions = texture_model(coordinates, tile_size[0], tile_size[0], lod, quantize=simulate_quantization)
             loss = torch.nn.functional.mse_loss(predictions, pixel_values)
             
-            # Calculate PSNR
-            mse_val = loss.item()
-            # PSNR = -10 * log10(MSE) assuming peak signal is 1 (normalized space)
-            # Adding epsilon to avoid log(0)
-            psnr = -10.0 * math.log10(max(mse_val, 1e-10))
+            # Calculate PSNR on Denormalized (Real-world) Data
+            with torch.no_grad():
+                # predictions and pixel_values are [B, C, H, W]
+                # denormalize expects [C, H, W] usually, but let's check model logic.
+                # model.denormalize handles tensor broadcasting: tensor * std[:,None,None]
+                # So it works for [B, C, H, W] as long as std is [C].
+                
+                # We need to detach to avoid graph retention
+                pred_denorm = texture_model.denormalize(predictions.detach())
+                target_denorm = texture_model.denormalize(pixel_values.detach())
+                
+                mse_real = torch.nn.functional.mse_loss(pred_denorm, target_denorm).item()
+                psnr = -10.0 * math.log10(max(mse_real, 1e-10))
             
             loss.backward()
 
-            batch_progress.set_postfix({"loss": mse_val, "psnr": psnr})
+            batch_progress.set_postfix({"loss": loss.item(), "psnr": psnr})
             optimizer.step()
             scheduler.step()
 
             global_step = (epoch * len(dataloader)) + i
-            writer.add_scalar("Loss/train", mse_val, global_step)
+            writer.add_scalar("Loss/train", loss.item(), global_step)
             writer.add_scalar("Metrics/PSNR", psnr, global_step)
             writer.add_scalar("LR/features", optimizer.param_groups[0]['lr'], global_step)
             writer.add_scalar("LR/mlp", optimizer.param_groups[1]['lr'], global_step)
@@ -110,6 +118,7 @@ def train(config: DictConfig) -> None:
                     simulate_quantization = False
     visualize(batch, texture_model, device, dtype, -1, writer, global_step)
     writer.close()
+    os.makedirs("saves", exist_ok=True)
     torch.save(texture_model.cpu(), f"saves/{config.name}.pt")
 
 
