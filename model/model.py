@@ -40,14 +40,14 @@ class Model(nn.Module):
             # Batched: Check channel dimension at index 1
             if self.mean.shape[0] != tensor.shape[1] or self.std.shape[0] != tensor.shape[1]:
                 raise ValueError(f"Mean/Std length ({self.mean.shape[0]}) must match tensor channels ({tensor.shape[1]}).")
-            mean = self.mean[None, :, None, None]
-            std = self.std[None, :, None, None]
+            mean = self.mean[None, :, None, None].to(tensor.device)
+            std = self.std[None, :, None, None].to(tensor.device)
         elif tensor.ndim == 3:
             # Unbatched: Check channel dimension at index 0
             if self.mean.shape[0] != tensor.shape[0] or self.std.shape[0] != tensor.shape[0]:
                 raise ValueError(f"Mean/Std length ({self.mean.shape[0]}) must match tensor channels ({tensor.shape[0]}).")
-            mean = self.mean[:, None, None]
-            std = self.std[:, None, None]
+            mean = self.mean[:, None, None].to(tensor.device)
+            std = self.std[:, None, None].to(tensor.device)
         else:
             raise ValueError(f"Unsupported tensor dimension: {tensor.ndim}. Expected 3 or 4.")
 

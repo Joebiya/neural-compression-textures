@@ -131,7 +131,7 @@ def evaluate_full_reconstruction(texture_model, material, device, dtype, resolut
     return overall_psnr.item()
 
 
-@hydra.main(version_base=None, config_path="conf", config_name="base_config")
+@hydra.main(version_base=None, config_path="conf", config_name="MetalPlates013")
 def train(config: DictConfig) -> None:
     device = torch.device(config.device)
     dtype = getattr(torch, config.dtype) if hasattr(torch, config.dtype) else torch.float32
@@ -288,9 +288,6 @@ def train(config: DictConfig) -> None:
             if has_normal:
                 writer.add_scalar("Loss/normal_cosine", normal_cos_loss.item(), global_step)
             writer.add_scalar("Metrics/PSNR", psnr, global_step)
-            writer.add_scalar("LR/features", optimizer.param_groups[0]['lr'], global_step)
-            writer.add_scalar("LR/mlp", optimizer.param_groups[1]['lr'], global_step)
-            writer.add_scalar("Training/phase", current_phase, global_step)
 
             if i % 10000 == 0:
                 visualize(batch, texture_model, device, dtype, i, writer, global_step)
