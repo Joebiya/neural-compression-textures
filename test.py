@@ -9,7 +9,7 @@ import datetime
 from PIL import Image
 import numpy as np
 
-@hydra.main(version_base=None, config_path="conf", config_name="base_config")
+@hydra.main(version_base=None, config_path="conf", config_name="Asphalt021")
 def main(config: DictConfig) -> None:
     device = torch.device(config.device)
     dtype = getattr(torch, config.dtype) if hasattr(torch, config.dtype) else torch.float32
@@ -22,9 +22,11 @@ def main(config: DictConfig) -> None:
     dataset = VariableTileDataset(config.dataset.image_path, config.dataset.tile_size, config.dataset.resolution, dtype=dtype, train_len=1)
     
     # Get the normalized ground truth tensor [C, H, W]
+    
     gt_norm = dataset.image.result_tensor.to(device)
     # Denormalize to get values in [0, 1] range for valid PSNR calculation
     gt_denorm = dataset.image.denormalize(gt_norm)
+    
 
     model_path = f"saves/{config.name}.pt"
     if not os.path.exists(model_path):
@@ -96,6 +98,17 @@ def main(config: DictConfig) -> None:
         material_slices = dataset.image.material_slices
         
         for name, (start, end) in material_slices.items():
+            print(f"--- Debugging Map: {name} ---")
+            raw_slice = predictions_norm[start:end] # 归一化后的模型原始输出
+            print(f"Norm range: {raw_slice.min().item():.4f} to {raw_slice.max().item():.4f}")
+
+            denorm_slice = predictions_denorm[start:end] # 反归一化后的输出
+            print(f"Denorm range: {denorm_slice.min().item():.4f} to {denorm_slice.max().item():.4f}")
+
+            # 检查是否存在全为 1 的情况
+            if torch.all(denorm_slice >= 1.0):
+                print(f"Warning: {name} map is completely white before saving!")
+    
             gt_slice = gt_denorm[start:end]
             pred_slice = predictions_denorm[start:end]
             

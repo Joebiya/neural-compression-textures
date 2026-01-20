@@ -76,30 +76,75 @@ python train.py dataloader.batch_size=16 trainer.epochs=10
 python train.py dataset.resolution=2048
 ```
 
-### 4. 批量训练 (Batch Training)
+### 4. 批量训练 (Batch Training) ⭐ 新功能
 
-如果你有多个纹理集需要压缩，可以使用 `batch_train.py` 脚本自动处理整个目录。
+如果你有多个纹理集需要压缩，可以使用 `batch_train.py` 脚本自动处理整个目录。**新版本支持自动检测材质属性（分辨率、通道数）并生成配置文件，无需手动编写配置！**
 
 **准备工作：**
 确保你的纹理文件夹都放在同一个根目录下，例如：
 ```
-MyTextures/
-├───Wood01/
-├───Stone02/
-└───Metal03/
+dataset/
+├── Wood01/
+│   ├── Wood01_Color.png
+│   ├── Wood01_Normal.png
+│   └── Wood01_Roughness.png
+├── Stone02/
+│   ├── Stone02_Diffuse.jpg
+│   ├── Stone02_Normal.jpg
+│   └── Stone02_AO.jpg
+└── Metal03/
+    └── ...
 ```
 
-**运行命令：**
+**基本用法：**
 
 ```bash
-# 批量训练 MyTextures 目录下的所有纹理
-python batch_train.py --root_dir "MyTextures"
+# 批量训练 dataset 目录下的所有材质（自动检测属性并生成配置）
+python batch_train.py --root_dir dataset/
 
-# 你也可以指定 epoch 数量（例如快速测试）
-python batch_train.py --root_dir "MyTextures" --epochs 500
+# 仅生成配置文件，不训练（用于预览）
+python batch_train.py --root_dir dataset/ --dry_run
+
+# 强制更新已存在的配置文件
+python batch_train.py --root_dir dataset/ --force_update
+
+# 跳过已有配置文件的材质
+python batch_train.py --root_dir dataset/ --skip_existing
+
+# 仅处理特定材质
+python batch_train.py --root_dir dataset/ --materials Wood01 Stone02
+
+# 详细日志模式
+python batch_train.py --root_dir dataset/ --verbose
 ```
 
-脚本会自动为每个子文件夹运行训练，并将生成的模型保存到 `saves/` 目录下，命名格式为 `文件夹名_compressed.pt`。
+**自动配置生成功能：**
+
+系统会自动：
+- 📐 检测纹理分辨率（自动调整为2的幂次）
+- 🎨 识别纹理类型（Diffuse、Normal、Roughness等）
+- 🔢 计算总通道数
+- 📝 生成配置文件到 `conf/` 目录
+- 🚀 启动训练流程
+
+**批量训练报告：**
+
+训练完成后会生成详细的汇总报告：
+```
+================================================================================
+BATCH TRAINING SUMMARY REPORT
+================================================================================
+Total materials: 10
+Successful: 8
+Failed: 1
+Skipped: 1
+Total training time: 3600.00s (60.00m)
+Average time per material: 450.00s
+...
+================================================================================
+```
+
+**详细文档：** 查看 [BATCH_TRAINING.md](BATCH_TRAINING.md) 了解更多高级用法和故障排除。
 
 ## 如何测试 (评估)
 

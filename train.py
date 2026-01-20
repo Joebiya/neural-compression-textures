@@ -131,7 +131,7 @@ def evaluate_full_reconstruction(texture_model, material, device, dtype, resolut
     return overall_psnr.item()
 
 
-@hydra.main(version_base=None, config_path="conf", config_name="MetalPlates013")
+@hydra.main(version_base=None, config_path="conf", config_name="Asphalt021")
 def train(config: DictConfig) -> None:
     device = torch.device(config.device)
     dtype = getattr(torch, config.dtype) if hasattr(torch, config.dtype) else torch.float32
@@ -196,6 +196,7 @@ def train(config: DictConfig) -> None:
     print(f"Compression Ratio: {compression_ratio:.2f}x")
     print(f"Bits Per Pixel (bpp): {bpp:.2f}")
     print("-" * 50)
+    print()
 
     optimizer, scheduler = get_optimizer_and_lr(texture_model, config.trainer.lr_features, config.trainer.lr_mlp, len(dataset), config.trainer.epochs, config.dataloader.batch_size)
     total_steps = config.trainer.epochs * (len(dataset) // config.dataloader.batch_size + (1 if len(dataset) % config.dataloader.batch_size else 0))
@@ -224,7 +225,9 @@ def train(config: DictConfig) -> None:
         print(f"  Phase 3 (MLP Fine-tuning): Steps {quantize_freeze_step} - {total_steps}")
     print("-" * 50)
 
-    writer = SummaryWriter(log_dir=f"runs/{config.name}_{timestamp}")
+    # Get TensorBoard directory from config
+    tensorboard_dir = config.trainer.get('tensorboard_dir', 'runs')
+    writer = SummaryWriter(log_dir=f"{tensorboard_dir}/{config.name}_{timestamp}")
 
     lods = get_lod_from_resolution(config.dataset.resolution)
     global_step = 0
@@ -235,7 +238,16 @@ def train(config: DictConfig) -> None:
     best_epoch = 0
     
     for epoch in range(config.trainer.epochs):
-        batch_progress = tqdm(enumerate(dataloader), total=len(dataloader), desc=f"Epoch {epoch+1}/{config.trainer.epochs}", leave=True)
+        # Fix progress bar: use position=0 and leave=False for all but last epoch to prevent scrolling
+        is_last_epoch = (epoch == config.trainer.epochs - 1)
+        batch_progress = tqdm(
+            enumerate(dataloader), 
+            total=len(dataloader), 
+            desc=f"Epoch {epoch+1}/{config.trainer.epochs}", 
+            position=0,
+            leave=is_last_epoch,
+            ncols=150  # Set fixed width to prevent line wrapping
+        )
         for i, batch in batch_progress:
             # Check and update training phase (disabled for FP-only)
             if not fp_only:
@@ -287,9 +299,14 @@ def train(config: DictConfig) -> None:
             
             total_loss.backward()
 
-            postfix_dict = {"loss": total_loss.item(), "psnr": psnr, "phase": current_phase}
+            # Update progress bar (removed compression stats)
+            postfix_dict = {
+                "loss": f"{total_loss.item():.4f}",
+                "psnr": f"{psnr:.1f}",
+                "phase": current_phase
+            }
             if has_normal:
-                postfix_dict["normal_loss"] = normal_cos_loss.item()
+                postfix_dict["normal_loss"] = f"{normal_cos_loss.item():.5f}"
             batch_progress.set_postfix(postfix_dict)
             
             optimizer.step()
@@ -331,7 +348,7 @@ def train(config: DictConfig) -> None:
             best_epoch = epoch + 1
             # Save a deep copy of the model state
             best_model_state = {k: v.cpu().clone() for k, v in texture_model.state_dict().items()}
-            print(f"✓ New best PSNR: {best_psnr:.4f} dB (Epoch {best_epoch})")
+            print(f"[+] New best PSNR: {best_psnr:.4f} dB (Epoch {best_epoch})")
         
         print(f"{'='*60}\n")
     
@@ -361,20 +378,20 @@ def train(config: DictConfig) -> None:
         
         best_model_path = f"saves/{config.name}_{timestamp}_best_psnr{best_psnr:.2f}.pt"
         torch.save(best_model.cpu(), best_model_path)
-        print(f"✓ Best Model saved: {best_model_path}")
+        print(f"[+] Best Model saved: {best_model_path}")
         print(f"  - PSNR: {best_psnr:.4f} dB")
         print(f"  - Epoch: {best_epoch}")
     else:
-        print("⚠ No best model to save (no evaluation performed)")
+        print("[!] No best model to save (no evaluation performed)")
     
     # Save final model
     final_model_path = f"saves/{config.name}_{timestamp}_final.pt"
     torch.save(texture_model.cpu(), final_model_path)
-    print(f"✓ Final Model saved: {final_model_path}")
+    print(f"[+] Final Model saved: {final_model_path}")
     print(f"  - Final Epoch: {config.trainer.epochs}")
     
     print(f"{'='*60}")
-    print(f"\n✓ Training completed successfully!")
+    print(f"\n[+] Training completed successfully!")
     print(f"Best PSNR achieved: {best_psnr:.4f} dB at Epoch {best_epoch}")
     print(f"{'='*60}")
 
