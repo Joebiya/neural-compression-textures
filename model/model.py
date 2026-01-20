@@ -51,7 +51,7 @@ class Model(nn.Module):
         else:
             raise ValueError(f"Unsupported tensor dimension: {tensor.ndim}. Expected 3 or 4.")
 
-        return torch.clamp(tensor * std + mean, 0, 1)
+        return tensor * std + mean
 
     def split_material(self, tensor):
         materials = torch.split(tensor, self.splits, dim=0)

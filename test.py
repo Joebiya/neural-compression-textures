@@ -98,17 +98,6 @@ def main(config: DictConfig) -> None:
         material_slices = dataset.image.material_slices
         
         for name, (start, end) in material_slices.items():
-            print(f"--- Debugging Map: {name} ---")
-            raw_slice = predictions_norm[start:end] # 归一化后的模型原始输出
-            print(f"Norm range: {raw_slice.min().item():.4f} to {raw_slice.max().item():.4f}")
-
-            denorm_slice = predictions_denorm[start:end] # 反归一化后的输出
-            print(f"Denorm range: {denorm_slice.min().item():.4f} to {denorm_slice.max().item():.4f}")
-
-            # 检查是否存在全为 1 的情况
-            if torch.all(denorm_slice >= 1.0):
-                print(f"Warning: {name} map is completely white before saving!")
-    
             gt_slice = gt_denorm[start:end]
             pred_slice = predictions_denorm[start:end]
             
@@ -133,7 +122,7 @@ def main(config: DictConfig) -> None:
             pred_slice = predictions_np[start:end]  # [C, H, W]
             gt_slice = gt_np[start:end]
             
-            # Convert to [H, W, C] format and scale to [0, 255]
+            # Convert to [H, W, C] format
             pred_img = np.transpose(pred_slice, (1, 2, 0))  # [H, W, C]
             gt_img = np.transpose(gt_slice, (1, 2, 0))
             
@@ -142,9 +131,27 @@ def main(config: DictConfig) -> None:
                 pred_img = pred_img.squeeze(2)  # [H, W]
                 gt_img = gt_img.squeeze(2)
             
+            # Special handling for displacement: use min-max normalization for visualization
+            if name == "displacement":
+                # Normalize to [0, 1] based on actual range for better visualization
+                pred_min, pred_max = pred_img.min(), pred_img.max()
+                gt_min, gt_max = gt_img.min(), gt_img.max()
+                
+                # Use combined range for consistent visualization
+                combined_min = min(pred_min, gt_min)
+                combined_max = max(pred_max, gt_max)
+                
+                if combined_max - combined_min > 1e-6:  # Avoid division by zero
+                    pred_img = (pred_img - combined_min) / (combined_max - combined_min)
+                    gt_img = (gt_img - combined_min) / (combined_max - combined_min)
+            else:
+                # For other maps, clamp to [0, 1] (standard LDR range)
+                pred_img = np.clip(pred_img, 0, 1)
+                gt_img = np.clip(gt_img, 0, 1)
+            
             # Convert to uint8
-            pred_img = (pred_img * 255).clip(0, 255).astype(np.uint8)
-            gt_img = (gt_img * 255).clip(0, 255).astype(np.uint8)
+            pred_img = (pred_img * 255).astype(np.uint8)
+            gt_img = (gt_img * 255).astype(np.uint8)
             
             # Save images
             Image.fromarray(pred_img).save(f"{output_dir}/{name}_decompressed.png")
